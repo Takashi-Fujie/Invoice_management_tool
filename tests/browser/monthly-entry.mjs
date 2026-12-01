@@ -79,14 +79,14 @@ after(async () => {
   await app?.close();
 });
 
-test("S35-T08：月次・年間・バックアップの下端はバージョン0.2.0", async () => {
+test("S35-T08：月次・年間・バックアップの下端はバージョン0.2.1", async () => {
   for (const path of [
     "/?year=2027&month=1",
     "/annual.html?year=2027",
     "/backup.html?year=2027&month=1",
   ]) {
     await page.goto(url + path);
-    await page.getByText("バージョン 0.2.0", { exact: true }).waitFor();
+    await page.getByText("バージョン 0.2.1", { exact: true }).waitFor();
     assert.equal(await page.locator(".app-version").count(), 1);
   }
 });
@@ -667,4 +667,72 @@ test("S36-T09：上下端から1・24・60pxはみ出しても先頭・末尾へ
   await page.mouse.up();
   await page.waitForTimeout(800);
   assert.deepEqual(await loaded(), before);
+});
+
+test("S39-T01：源泉徴収のみ桁区切り付き金額を貼り付けて保存できる", async () => {
+  const path = "/api/month/2027/2";
+  const isolated = createApp({ path: ":memory:", port: port + 1 });
+  const origin = `http://127.0.0.1:${port + 1}`;
+  const requestHeaders = {
+    host: `127.0.0.1:${port + 1}`,
+    origin,
+    "x-invoice-request": "1",
+  };
+  let context;
+  try {
+    const seeded = await isolated.inject({
+      method: "PUT",
+      url: path,
+      headers: requestHeaders,
+      payload: prepareMonth(fixture(), 2027, 2),
+    });
+    assert.equal(seeded.statusCode, 200, seeded.body);
+    await isolated.listen({ host: "127.0.0.1", port: port + 1 });
+    context = await browser.newContext({
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
+    const tab = await context.newPage();
+    const shortcut = process.platform === "darwin" ? "Meta" : "Control";
+    const withholding = tab.getByLabel(`${company}の源泉徴収額`, {
+      exact: true,
+    });
+    const table = tab.getByRole("table", { name: "当月の会社別集計" });
+    const paste = async (field, text) => {
+      await tab.evaluate((value) => navigator.clipboard.writeText(value), text);
+      await field.click();
+      await field.press(`${shortcut}+a`);
+      await field.press(`${shortcut}+v`);
+    };
+    await tab.goto(origin + "/?year=2027&month=2");
+    await paste(withholding, "123");
+    assert.equal(await withholding.inputValue(), "123");
+    await paste(withholding, "12,34");
+    assert.equal(await withholding.inputValue(), "123");
+    await paste(withholding, "1,000,000,000");
+    assert.equal(await withholding.inputValue(), "123");
+    await paste(withholding, "1,234");
+    assert.equal(await withholding.inputValue(), "1234");
+    await table.getByText("¥3,368", { exact: true }).first().waitFor();
+    const reward = tab.getByLabel(`${company}の2行目の報酬額（円）`, {
+      exact: true,
+    });
+    await paste(reward, "2,345");
+    assert.equal(await reward.inputValue(), "100");
+    await reward.press("Tab");
+    await tab
+      .locator("#mm-save-status strong")
+      .filter({ hasText: /^保存済み$/ })
+      .waitFor();
+    const payload = (
+      await isolated.inject({ url: path, headers: requestHeaders })
+    ).json();
+    assert.equal(payload.companies[0].withholdingAmount, 1234);
+    await tab.reload();
+    await withholding.waitFor();
+    assert.equal(await withholding.inputValue(), "1,234");
+    await table.getByText("¥3,368", { exact: true }).first().waitFor();
+  } finally {
+    await context?.close();
+    await isolated.close();
+  }
 });

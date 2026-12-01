@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { PeriodSession } from "./period-url.mjs";
 import { changeChecks, validChecks } from "./checks.mjs";
-import { amountText } from "./amount.mjs";
+import { amountText, groupedYenDigits } from "./amount.mjs";
 import { acceptAmount, prepareMonth } from "./month.mjs";
 import {
   changeReward,
@@ -129,6 +129,7 @@ function AmountInput({
   disabled = false,
   readOnly = false,
   signed = false,
+  allowGroupedPaste = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -136,6 +137,7 @@ function AmountInput({
   disabled?: boolean;
   readOnly?: boolean;
   signed?: boolean;
+  allowGroupedPaste?: boolean;
 }) {
   const [editing, setEditing] = useState(false),
     [raw, setRaw] = useState(value);
@@ -190,11 +192,22 @@ function AmountInput({
         }
         const input = e.currentTarget,
           text = e.clipboardData.getData("text");
+        const grouped = allowGroupedPaste ? groupedYenDigits(text) : null;
+        const start = input.selectionStart ?? 0;
+        const end = input.selectionEnd ?? input.value.length;
         const next =
-          input.value.slice(0, input.selectionStart ?? 0) +
-          text +
-          input.value.slice(input.selectionEnd ?? input.value.length);
-        if (acceptAmount(value, next, signed) !== next) e.preventDefault();
+          input.value.slice(0, start) +
+          (grouped ?? text) +
+          input.value.slice(end);
+        if (acceptAmount(value, next, signed) !== next) {
+          e.preventDefault();
+          return;
+        }
+        if (grouped !== null) {
+          e.preventDefault();
+          input.setRangeText(grouped, start, end, "end");
+          apply(input);
+        }
       }}
       onCompositionStart={() => {
         composing.current = true;
@@ -762,6 +775,7 @@ function App() {
                         withholdingInput={
                           <AmountInput
                             label={`${c.name}の源泉徴収額`}
+                            allowGroupedPaste
                             disabled={c.invoiced || c.paid}
                             value={String(c.withholdingAmount ?? "")}
                             onChange={(value) =>

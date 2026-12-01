@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { amountText } from "../src/amount.mjs";
+import { amountText, groupedYenDigits } from "../src/amount.mjs";
 test("報酬額は表示時だけ3桁区切り、編集時はカンマなし", () => {
   for (const [raw, display] of [
     ["1000", "1,000"],
@@ -21,4 +21,19 @@ test("表示切替が保存値を変更せず、不正な入力を数字へ読�
   expect(typeof row.amount).toBe("number");
   expect(amountText("1.5", false)).toBe("1.5");
   expect(amountText("abc", false)).toBe("abc");
+});
+
+test("normalizes only correctly grouped positive yen clipboard text", () => {
+  expect(groupedYenDigits("1,234")).toBe("1234");
+  expect(groupedYenDigits("123,456,789")).toBe("123456789");
+  for (const text of [
+    "12,34",
+    "1234,",
+    "¥1,234",
+    "１,２３４",
+    "-1,234",
+    "1,234.00",
+    "1,234\n",
+  ])
+    expect(groupedYenDigits(text)).toBeNull();
 });
